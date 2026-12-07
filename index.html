@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>МУЗЕЙ — галерея живописи</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: #000; cursor: default;
+    -webkit-user-select: none; user-select: none;
+    /* телефон: без прокрутки, зума и подсветки тапа */
+    touch-action: none; overscroll-behavior: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (pointer: coarse) {
+    #hint { font-size: 11px; letter-spacing: 0.12em; line-height: 2.1; max-width: 92vw; }
+  }
+  #stage { position: fixed; inset: 0; background: #000; }
+  body.locked, body.locked #stage, body.locked canvas { cursor: none; }
+  #gl, #hud {
+    position: absolute; display: block;
+    image-rendering: auto;   /* кадр 1920: при ретине уменьшается, без грязного nearest */
+  }
+  #hud { pointer-events: none; }
+  #hint {
+    position: absolute; left: 50%; bottom: calc(5% + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    color: #b39a5e; font-size: 10px; letter-spacing: 0.2em;
+    text-transform: uppercase; text-align: center;
+    max-width: 94vw; line-height: 1.9;
+    opacity: 0.8; transition: opacity 1.6s ease;
+    text-shadow: 0 0 8px #000, 0 0 2px #000;
+    pointer-events: none;
+  }
+  #hint b { font-weight: 400; color: #d9c489; }
+  #fail {
+    position: fixed; inset: 0; display: none; place-items: center;
+    color: #c8a24a; font-size: 13px; letter-spacing: .2em; text-align: center; padding: 30px;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl"></canvas>
+  <canvas id="hud"></canvas>
+  <div id="hint"><b>WASD</b> — идти &nbsp;·&nbsp; <b>Shift</b> — быстрее &nbsp;·&nbsp; <b>мышь</b> — обзор &nbsp;·&nbsp; <b>клик</b> — захват курсора<br>названия картин — на табличках под рамами &nbsp;·&nbsp; <b>M</b> — звук &nbsp;·&nbsp; <b>esc</b> — вернуть</div>
+</div>
+<div id="fail">нужен браузер с WebGL</div>
+<pre id="err" style="display:none"></pre>
+
+<script>
+  window.__errs = [];
+  function __logErr(msg) {
+    window.__errs.push(msg);
+    var el = document.getElementById('err');
+    if (el) el.textContent = window.__errs.join('\n');
+  }
+  window.addEventListener('error', function (e) { __logErr('ERR ' + (e.message || '') + ' @ ' + (e.filename || '') + ':' + (e.lineno || '')); });
+  var __ce = console.error;
+  console.error = function () { __logErr('CONSOLE ' + Array.prototype.join.call(arguments, ' ')); __ce.apply(console, arguments); };
+</script>
+
+<script src="vendor/three.min.js"></script>
+<script src="src/art-real.js"></script>
+<script src="src/textures.js"></script>
+<script src="src/level.js"></script>
+<script src="src/main.js"></script>
+<script>
+  if (!window.THREE) {
+    document.getElementById('stage').style.display = 'none';
+    document.getElementById('fail').style.display = 'grid';
+  }
+</script>
+</body>
+</html>
