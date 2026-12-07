@@ -779,9 +779,27 @@
       dpr: window.devicePixelRatio,
       mobile: IS_TOUCH,
       drs: +drs.toFixed(2),
-      touch: touch.active ? +touch.mag.toFixed(2) : 0
+      touch: touch.active ? +touch.mag.toFixed(2) : 0,
+      art: window.__art || null
     };
   };
+
+  /* ?diag=1 — маленькая плашка с состоянием: сколько картин доехало,
+     сколько не смогло, разрешение и устройство. Нужна, если на телефоне
+     что-то не отрисовалось: скриншот сразу показывает причину. */
+  if (params.has('diag')) {
+    const d = document.createElement('div');
+    d.id = 'diag';
+    d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9;font:11px/1.5 ui-monospace,Menlo,monospace;' +
+      'color:#d9c489;background:rgba(0,0,0,.62);padding:6px 8px;border-radius:4px;pointer-events:none;white-space:pre';
+    document.body.appendChild(d);
+    setInterval(function () {
+      const a = window.__art || {};
+      d.textContent = 'картины ' + (a.loaded || 0) + '/' + (a.total || 0) + ', ошибок ' + (a.failed || 0) +
+        '\n' + (navigator.userAgent || '').replace(/^Mozilla\/5\.0 /, '').slice(0, 64) +
+        '\nкадр ' + W + 'x' + H + ' · drs ' + drs.toFixed(2) + ' · ' + sceneCalls + ' вызовов';
+    }, 800);
+  }
 
   frame();
   window.__ready = true;

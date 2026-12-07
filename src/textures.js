@@ -1708,26 +1708,76 @@
   (function realArt() {
     const ART = (typeof window !== 'undefined') && window.REAL_ART;
     if (!ART) return;
-    const keys = Object.keys(TEX.famous);
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i], tex = TEX.famous[key], src = ART[key];
-      if (!src) continue;
+    /* На телефоне 34 большие JPEG нельзя декодировать все сразу: пик памяти
+       приходится на компиляцию шейдеров, и часть картинок молча не доезжает.
+       Поэтому грузим очередью по 3 (на десктопе по 5), с decode() и повтором;
+       после отрисовки освобождаем декодированный образ. */
+    const coarse = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
+      (navigator.maxTouchPoints || 0) > 0;
+    const PAR = coarse ? 3 : 5;
+    const RETRY = 2;
+    const CAP = coarse ? 512 : 768;   // длинная сторона холста, px
+    const jobs = [];
+    Object.keys(TEX.famous).forEach(function (key) {
+      if (ART[key]) jobs.push({ tex: TEX.famous[key], src: ART[key], tries: 0 });
+    });
+    const stat = (window.__art = { total: jobs.length, loaded: 0, failed: 0 });
+    let next = 0, active = 0;
+
+    function pump() {
+      while (active < PAR && next < jobs.length) run(jobs[next++]);
+    }
+    function run(job) {
+      active++;
       const img = new Image();
-      img.onload = function () {
-        const c = tex.image;
-        // Реальные репродукции: не уменьшаем и не "давим" постеризацией,
-        // только лёгкая коррекция цвета. Исходники ~512px по длинной стороне.
-        const cw = img.width;
-        const ch = img.height;
+      img.decoding = 'async';
+      let done = false;
+      const release = function () {
+        try { img.src = ''; } catch (e) { /* ignore */ }
+      };
+      const fail = function () {
+        if (done) return;
+        done = true;
+        release();
+        if (++job.tries <= RETRY) {
+          setTimeout(function () { run(job); }, 200 * job.tries);
+          return;
+        }
+        stat.failed++;
+        active--; pump();
+      };
+      const ok = function () {
+        if (done) return;
+        done = true;
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        if (!iw || !ih) { fail(); return; }
+        const k = Math.min(1, CAP / Math.max(iw, ih));
+        const cw = Math.max(1, Math.round(iw * k));
+        const ch = Math.max(1, Math.round(ih * k));
+        const c = job.tex.image;
         c.width = cw; c.height = ch;
         const g = c.getContext('2d');
         g.imageSmoothingEnabled = true;
         g.imageSmoothingQuality = 'high';
         g.drawImage(img, 0, 0, cw, ch);
-        tex.needsUpdate = true;
+        job.tex.needsUpdate = true;
+        stat.loaded++;
+        release();
+        active--; pump();
       };
-      img.src = src;
+      img.onload = function () {
+        if (done) return;
+        if (img.decode) {
+          img.decode().then(ok, ok);   // Safari иногда не декодирует до drawImage
+        } else {
+          ok();
+        }
+      };
+      img.onerror = fail;
+      img.src = job.src;
     }
+    pump();
   })();
 
   /* ================== ТАБЛИЧКА ================== */
