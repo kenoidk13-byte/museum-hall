@@ -139,7 +139,9 @@ def main():
         if k < 1.0:
             im = im.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
         buf = io.BytesIO()
-        im.save(buf, 'JPEG', quality=QUALITY, optimize=True, progressive=True)
+        # baseline (не progressive): Safari на части устройств не рисует
+        # прогрессивные JPEG в canvas — картинки остаются пустыми
+        im.save(buf, 'JPEG', quality=QUALITY, optimize=True, progressive=False)
         raw = buf.getvalue()
         total += len(raw)
         b64 = base64.b64encode(raw).decode('ascii')

@@ -848,7 +848,7 @@
         '\n' + (navigator.userAgent || '').replace(/^Mozilla\/5\.0 /, '').slice(0, 64) +
         '\n' + (renderer.capabilities.isWebGL2 ? 'WebGL2' : 'WebGL1') + ' max' + renderer.capabilities.maxTextureSize +
         ' · текстур ' + renderer.info.memory.textures + ' · ' + potCount() +
-        '\nкадр ' + W + 'x' + H + ' · drs ' + drs.toFixed(2) + ' · ' + sceneCalls + ' · сборка 5';
+        '\nкадр ' + W + 'x' + H + ' · drs ' + drs.toFixed(2) + ' · ' + sceneCalls + ' · сборка 7';
     }, 900);
   }
 
@@ -866,18 +866,59 @@
       ticks++;
       if (a && a.total) {
         if (a.loaded + a.failed < a.total) {
-          b.textContent = 'КАРТИНЫ ' + a.loaded + '/' + a.total + ' · b6';
-        } else if (a.failed > 0) {
-          b.textContent = 'КАРТИНЫ ' + a.loaded + '/' + a.total + ' · СБОЙ ' + a.failed + ' · b6';
-          return;
+          b.textContent = 'КАРТИНЫ ' + a.loaded + '/' + a.total + ' · b7';
         } else {
-          b.textContent = '';
+          const gpu = a.gpu ? ' · GPU ' + a.gpu : '';
+          b.textContent = 'КАРТИНЫ ' + a.loaded + '/' + a.total +
+            (a.failed ? ' · СБОЙ ' + a.failed : ' · ok') + gpu + ' · b7';
+          if (a.failed) return;               // со сбоем оставляем навсегда
+          setTimeout(function () { b.textContent = ''; }, 12000);
           return;
         }
       } else if (ticks > 40) {
         return;
       }
       setTimeout(tick, 500);
+    })();
+  })();
+
+  /* Safari иногда молча не доводит часть холстов до видеопамяти: картинка
+     загрузилась, а на стене пусто. Форсируем загрузку каждой текстуры и,
+     если GL ругнулся, пересоздаём её из того же холста. */
+  (function checkArtGpu() {
+    let started = false;
+    (function tick() {
+      const a = window.__art;
+      if (!a || !a.total || a.loaded + a.failed < a.total) { setTimeout(tick, 700); return; }
+      if (started) return;
+      started = true;
+      setTimeout(function () {
+        try {
+          const gl = renderer.getContext();
+          while (gl.getError() !== gl.NO_ERROR) { /* сбрасываем старые ошибки */ }
+          const seen = Object.create(null);
+          level.paintings.forEach(function (m) {
+            const mat = m.material;
+            const t = mat && mat.map;
+            if (!t || seen[t.uuid]) return;
+            seen[t.uuid] = 1;
+            if (!t.image || !t.image.width || t.image.width < 8) return;
+            renderer.initTexture(t);
+            if (gl.getError() !== gl.NO_ERROR) {
+              const nt = new THREE.CanvasTexture(t.image);
+              nt.magFilter = t.magFilter; nt.minFilter = t.minFilter;
+              nt.wrapS = t.wrapS; nt.wrapT = t.wrapT;
+              nt.generateMipmaps = t.generateMipmaps;
+              nt.anisotropy = t.anisotropy;
+              nt.needsUpdate = true;
+              mat.map = nt;
+              mat.needsUpdate = true;
+              renderer.initTexture(nt);
+              a.gpu = (a.gpu || 0) + 1;
+            }
+          });
+        } catch (e) { /* ignore */ }
+      }, 500);
     })();
   })();
 

@@ -1761,34 +1761,61 @@
     artStarted = true;
     /* Очередь: 34 больших JPEG нельзя декодировать все сразу в момент
        компиляции шейдеров — на телефоне часть картинок не доезжает.
-       Грузим по 2 (на десктопе по 4), без img.decode(): в Safari этот
-       промис иногда не завершается никогда, и очередь встаёт навсегда.
-       Загрузка идёт по onload + опрос img.complete, у каждой картинки
-       свой сторожевой таймер, а сбой одной не останавливает остальные. */
+       Без img.decode(): в Safari этот промис иногда не завершается вовсе.
+       Загрузка по onload + опрос img.complete, сторожевой таймер на каждую
+       картинку; сбой одной не останавливает остальные. Второй проход
+       повторяет всё, что не доехало, — по одной и в уменьшенном размере. */
     const coarse = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
       (navigator.maxTouchPoints || 0) > 0;
     /* ?artsafe=1 — аварийный режим для старых телефонов: мелкие холсты
        по одному, без спешки. Если картины чёрные из-за памяти — помогает. */
     const SAFE = (typeof location !== 'undefined' && /[?&]artsafe=1/.test(location.search));
     const PAR = SAFE ? 1 : (coarse ? 2 : 4);
-    const RETRY = 3;
+    const RETRY = 2;
     const CAP = SAFE ? 256 : (coarse ? 512 : 768);
+    const CAP2 = SAFE ? 192 : (coarse ? 320 : 512);
     const jobs = [];
     Object.keys(TEX.famous).forEach(function (key) {
-      if (ART[key]) jobs.push({ tex: TEX.famous[key], src: ART[key], tries: 0 });
+      if (ART[key]) jobs.push({ tex: TEX.famous[key], src: ART[key], tries: 0, cap: CAP, ok: false, dead: false });
     });
     const stat = (window.__art = { total: jobs.length, loaded: 0, failed: 0 });
-    let next = 0, active = 0, lastMove = Date.now();
+    const queue = jobs.slice();
+    let active = 0, pending = 0, lastMove = Date.now(), second = false;
 
     function pump() {
-      while (active < PAR && next < jobs.length) run(jobs[next++]);
+      while (active < PAR && queue.length) run(queue.shift());
+      if (active === 0 && !queue.length && pending === 0) finishPass();
+    }
+    function requeue(job, delay) {
+      pending++;
+      setTimeout(function () {
+        pending--;
+        queue.push(job);
+        pump();
+      }, delay);
+    }
+    function finishPass() {
+      if (second) return;
+      second = true;
+      const dead = jobs.filter(function (j) { return !j.ok; });
+      if (!dead.length) return;
+      dead.forEach(function (j) { j.tries = 0; j.cap = CAP2; });
+      dead.forEach(function (j, i) { requeue(j, 1600 + i * 800); });
     }
     function settle(job, ok) {
       active--;
       lastMove = Date.now();
-      if (ok) stat.loaded++;
-      else if (++job.tries <= RETRY) setTimeout(function () { run(job); }, 220 * job.tries);
-      else stat.failed++;
+      job.ok = ok;
+      if (ok) {
+        stat.loaded++;
+      } else if (job.tries < RETRY) {
+        job.tries++;
+        requeue(job, 220 * job.tries);
+        return;
+      } else if (!job.dead) {
+        job.dead = true;
+        stat.failed++;
+      }
       pump();
     }
     function run(job) {
@@ -1814,7 +1841,7 @@
           const iw = img.naturalWidth || img.width;
           const ih = img.naturalHeight || img.height;
           if (iw && ih) {
-            const k = Math.min(1, CAP / Math.max(iw, ih));
+            const k = Math.min(1, job.cap / Math.max(iw, ih));
             const cw = Math.max(1, Math.round(iw * k));
             const ch = Math.max(1, Math.round(ih * k));
             const c = job.tex.image;
@@ -1851,7 +1878,7 @@
     /* общий сторож: если всё встало и счётчик не двигается, не даём
        очереди умереть молча — пинаем её ещё раз */
     setInterval(function () {
-      if (next >= jobs.length && active === 0) return;
+      if (active === 0 && !queue.length && pending === 0) return;
       if (Date.now() - lastMove > 9000) { lastMove = Date.now(); pump(); }
     }, 3000);
     pump();
