@@ -90,6 +90,7 @@
   window.__tBuildMs = window.__tBuild - __tBuild0;
   window.__scene = scene;
   window.__camera = camera;
+  window.__renderer = renderer;   // только для диагностики (?diag=1)
 
   const START_Z = level.START_Z;
   const EYE = 1.62;
@@ -793,12 +794,62 @@
     d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9;font:11px/1.5 ui-monospace,Menlo,monospace;' +
       'color:#d9c489;background:rgba(0,0,0,.62);padding:6px 8px;border-radius:4px;pointer-events:none;white-space:pre';
     document.body.appendChild(d);
+    const isP2 = function (v) { return v > 0 && (v & (v - 1)) === 0; };
+    const potCount = function () {
+      let pot = 0, npot = 0;
+      try {
+        Object.keys(TEX.famous).forEach(function (k) {
+          const im = TEX.famous[k].image;
+          const w = (im && (im.width || im.naturalWidth)) || 0;
+          const h = (im && (im.height || im.naturalHeight)) || 0;
+          if (!w || !h) return;
+          if (isP2(w) && isP2(h)) pot++; else npot++;
+        });
+      } catch (e) { /* ignore */ }
+      return pot + 'P/' + npot + 'N';
+    };
+    /* Читаем пиксель с самого кадра: яркость крупнейшей картины в поле
+       зрения. 0 — значит текстура чёрная (не доехала до видеопамяти),
+       а не «её не видно из-за света». */
+    const paintProbe = function () {
+      try {
+        const list = level.paintings;
+        if (!list || !list.length) return '—';
+        const gl = renderer.getContext();
+        const cw = gl.drawingBufferWidth, chh = gl.drawingBufferHeight;
+        const canvas = renderer.domElement;
+        let best = null, bestA = 0;
+        for (let i = 0; i < list.length; i++) {
+          const m = list[i], g = m.geometry;
+          if (!g || !g.attributes.position) continue;
+          g.computeBoundingBox();
+          const b = g.boundingBox;
+          const c = new THREE.Vector3().addVectors(b.min, b.max).multiplyScalar(0.5)
+            .applyMatrix4(m.matrixWorld);
+          const v = c.clone().project(camera);
+          if (Math.abs(v.x) > 0.85 || Math.abs(v.y) > 0.85 || v.z > 1) continue;
+          const size = b.getSize(new THREE.Vector3());
+          const area = size.x * size.y + size.z * size.y;
+          if (area > bestA) { bestA = area; best = v; }
+        }
+        if (!best) return '—';
+        const X = Math.round((best.x * 0.5 + 0.5) * cw);
+        const Y = Math.round((best.y * 0.5 + 0.5) * chh);
+        const n = 9, buf = new Uint8Array(4 * n * n);
+        gl.readPixels(X - 4, Y - 4, n, n, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i += 4) sum += buf[i] * 0.3 + buf[i + 1] * 0.6 + buf[i + 2] * 0.1;
+        return String(Math.round(sum / (n * n)));
+      } catch (e) { return '?'; }
+    };
     setInterval(function () {
       const a = window.__art || {};
-      d.textContent = 'картины ' + (a.loaded || 0) + '/' + (a.total || 0) + ', ошибок ' + (a.failed || 0) +
+      d.textContent = 'картины ' + (a.loaded || 0) + '/' + (a.total || 0) + ', ошибок ' + (a.failed || 0) + ', холст ' + paintProbe() +
         '\n' + (navigator.userAgent || '').replace(/^Mozilla\/5\.0 /, '').slice(0, 64) +
-        '\nкадр ' + W + 'x' + H + ' · drs ' + drs.toFixed(2) + ' · ' + sceneCalls + ' вызовов';
-    }, 800);
+        '\n' + (renderer.capabilities.isWebGL2 ? 'WebGL2' : 'WebGL1') + ' max' + renderer.capabilities.maxTextureSize +
+        ' · текстур ' + renderer.info.memory.textures + ' · ' + potCount() +
+        '\nкадр ' + W + 'x' + H + ' · drs ' + drs.toFixed(2) + ' · ' + sceneCalls + ' · сборка 5';
+    }, 900);
   }
 
   /* тихий счётчик загрузки репродукций: виден только пока картины едут,
@@ -815,9 +866,9 @@
       ticks++;
       if (a && a.total) {
         if (a.loaded + a.failed < a.total) {
-          b.textContent = 'КАРТИНЫ ' + a.loaded + '/' + a.total;
+          b.textContent = 'КАРТИНЫ ' + a.loaded + '/' + a.total + ' · b6';
         } else if (a.failed > 0) {
-          b.textContent = 'КАРТИНЫ ' + a.loaded + '/' + a.total + ' · СБОЙ ' + a.failed;
+          b.textContent = 'КАРТИНЫ ' + a.loaded + '/' + a.total + ' · СБОЙ ' + a.failed + ' · b6';
           return;
         } else {
           b.textContent = '';
