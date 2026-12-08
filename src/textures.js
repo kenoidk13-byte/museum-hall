@@ -123,6 +123,38 @@
     g.putImageData(img, 0, 0);
   }
 
+  /* WebGL1 (Safari на iPhone до iOS 15) требует, чтобы у текстуры с
+     мипмапами или повторением обе стороны были степенью двойки. Иначе
+     текстура остаётся «незавершённой» и читается как чёрный квадрат —
+     ровно то, что видно на телефоне вместо картин. */
+  const GL2 = (function () {
+    try { return !!document.createElement('canvas').getContext('webgl2'); }
+    catch (e) { return false; }
+  })();
+  /* ?pot=1 — принудительно самый совместимый режим текстур: CLAMP_TO_EDGE
+     без мипмапов. Если на телефоне картины всё ещё чёрные, этот параметр
+     покажет, что дело именно в мипмапах/видеопамяти. */
+  const FORCE_SAFE = (typeof location !== 'undefined' && /[?&]pot=1/.test(location.search));
+  function isPOT(v) { return v > 0 && (v & (v - 1)) === 0; }
+  function tuneTex(t, w, h) {
+    const pot = isPOT(w) && isPOT(h);
+    t.magFilter = THREE.LinearFilter;
+    if (!FORCE_SAFE && (GL2 || pot)) {
+      t.minFilter = THREE.LinearMipmapLinearFilter;   // без мерцания вдали
+      t.generateMipmaps = true;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 8;
+    } else {
+      // NPOT на WebGL1: только CLAMP_TO_EDGE и линейный фильтр, без мипмапов
+      t.minFilter = THREE.LinearFilter;
+      t.generateMipmaps = false;
+      t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+      t.anisotropy = 1;
+    }
+    t.needsUpdate = true;
+    return t;
+  }
+
   function mk(w, h, draw, opts) {
     opts = opts || {};
     // выше 1024 px по длинной стороне детали уже не видны, а пиксельные
@@ -139,10 +171,7 @@
     const cw = c.width, ch = c.height;
     finish(g, cw, ch, opts);
     const t = new THREE.CanvasTexture(c);
-    t.magFilter = THREE.LinearFilter;               // вблизи без крупных пикселей
-    t.minFilter = THREE.LinearMipmapLinearFilter;   // без мерцания вдали
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 16;                              // косые поверхности не «мылятся»
+    tuneTex(t, cw, ch);   // POT → мипмапы, NPOT на WebGL1 → CLAMP без мипмапов
     return t;
   }
   function drawText(g, txt, cx, y, size, color, spacing) {
@@ -1650,13 +1679,14 @@
   const ART_READY = (typeof window !== 'undefined' && window.REAL_ART) ? window.REAL_ART : {};
   function ft(key, w, h, fn, opts) {
     if (ART_READY[key]) {
+      // тёмный холст-заглушка: пока картинка едет, вместо чёрной дыры виден
+      // тёплый тон рамы, а не прозрачный (он же чёрный) пиксель
       const c = document.createElement('canvas');
-      c.width = 1; c.height = 1;
+      c.width = 2; c.height = 2;
+      const g = c.getContext('2d');
+      if (g) { g.fillStyle = '#2b2419'; g.fillRect(0, 0, 2, 2); }
       const t = new THREE.CanvasTexture(c);
-      t.magFilter = THREE.LinearFilter;
-      t.minFilter = THREE.LinearMipmapLinearFilter;
-      t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.anisotropy = 16;
+      tuneTex(t, 2, 2);
       return t;
     }
     return mk(w, h, fn, opts);
@@ -1705,6 +1735,24 @@
      холсты заменяются настоящими картинами: канва перерисовывается,
      пропорции берутся из файла, а стиль (насыщенность, постеризация,
      зерно) остаётся общим с остальными материалами. */
+  /* Холст после drawImage должен быть не однотонно-чёрным. Проверяем
+     девять точек: так на телефоне ловится случай, когда картинка
+     «загрузилась», но в холст не попала. */
+  function looksBlank(g, w, h) {
+    try {
+      let mn = 255, mx = 0;
+      const pts = [[0.5, 0.5], [0.25, 0.3], [0.75, 0.3], [0.25, 0.7], [0.75, 0.7],
+        [0.5, 0.15], [0.5, 0.85], [0.12, 0.5], [0.88, 0.5]];
+      for (let i = 0; i < pts.length; i++) {
+        const d = g.getImageData(Math.floor(w * pts[i][0]), Math.floor(h * pts[i][1]), 1, 1).data;
+        const l = d[0] * 0.3 + d[1] * 0.6 + d[2] * 0.1;
+        if (l < mn) mn = l;
+        if (l > mx) mx = l;
+      }
+      return mx < 8 && (mx - mn) < 3;
+    } catch (e) { return false; }
+  }
+
   let artStarted = false;
   function loadRealArt() {
     const ART = (typeof window !== 'undefined') && window.REAL_ART;
@@ -1718,9 +1766,12 @@
        внутри одной картинки не останавливает очередь. */
     const coarse = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
       (navigator.maxTouchPoints || 0) > 0;
-    const PAR = coarse ? 3 : 5;
+    /* ?artsafe=1 — аварийный режим для старых телефонов: мелкие холсты
+       по одному, без спешки. Если картины чёрные из-за памяти — помогает. */
+    const SAFE = (typeof location !== 'undefined' && /[?&]artsafe=1/.test(location.search));
+    const PAR = SAFE ? 1 : (coarse ? 3 : 5);
     const RETRY = 2;
-    const CAP = coarse ? 512 : 768;
+    const CAP = SAFE ? 256 : (coarse ? 512 : 768);
     const jobs = [];
     Object.keys(TEX.famous).forEach(function (key) {
       if (ART[key]) jobs.push({ tex: TEX.famous[key], src: ART[key], tries: 0 });
@@ -1767,8 +1818,14 @@
               g.imageSmoothingEnabled = true;
               g.imageSmoothingQuality = 'high';
               g.drawImage(img, 0, 0, cw, ch);
-              job.tex.needsUpdate = true;
-              drew = true;
+              // Safari иногда «рисует» пустоту вместо картинки: проверяем
+              // несколько точек и, если холст совсем чёрный, пробуем ещё раз
+              if (!looksBlank(g, cw, ch)) {
+                // размеры стали произвольными: на WebGL1 NPOT-текстуру нельзя
+                // оставлять с мипмапами и повторением — переключаем на CLAMP
+                tuneTex(job.tex, cw, ch);
+                drew = true;
+              }
             }
           }
         } catch (e) { drew = false; }
@@ -1812,7 +1869,7 @@
         drawText(g, title, w / 2, 32, tf, '#33260e', 0.4);
       }
       specks(g, w, h, 140, '58,42,14', 0.18, 2);
-    }, { levels: 24, sat: 1.08, scale: 3, grain: 0.015 });
+    }, { levels: 24, sat: 1.08, scale: 2, grain: 0.015 });   // 512×128 — степень двойки
   };
   window.__tTex1 = performance.now();
 })();
