@@ -67,11 +67,23 @@
   console.error = function () { __logErr('CONSOLE ' + Array.prototype.join.call(arguments, ' ')); __ce.apply(console, arguments); };
 </script>
 
-<script src="vendor/three.min.js"></script>
-<script src="src/art-real.js"></script>
-<script src="src/textures.js"></script>
-<script src="src/level.js"></script>
-<script src="src/main.js"></script>
+<script src="vendor/three.min.js?v=3"></script>
+<script src="src/art-real.js?v=3"></script>
+<script src="src/textures.js?v=3"></script>
+<script src="src/level.js?v=3"></script>
+<script src="src/main.js?v=3"></script>
+<script>
+  /* Страховка: art-real.js — отдельный файл на 2 МБ, на мобильной сети он
+     иногда не доезжает с первого раза. Тогда остаются цветные подложки.
+     Пробуем загрузить ещё раз и дорисовать картины тем же загрузчиком. */
+  (function () {
+    if (window.REAL_ART || !window.__loadArt) return;
+    var s = document.createElement('script');
+    s.src = 'src/art-real.js?r=' + Date.now();
+    s.onload = function () { if (window.__loadArt) window.__loadArt(); };
+    document.head.appendChild(s);
+  })();
+</script>
 <script>
   if (!window.THREE) {
     document.getElementById('stage').style.display = 'none';

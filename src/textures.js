@@ -1705,18 +1705,22 @@
      холсты заменяются настоящими картинами: канва перерисовывается,
      пропорции берутся из файла, а стиль (насыщенность, постеризация,
      зерно) остаётся общим с остальными материалами. */
-  (function realArt() {
+  let artStarted = false;
+  function loadRealArt() {
     const ART = (typeof window !== 'undefined') && window.REAL_ART;
-    if (!ART) return;
-    /* На телефоне 34 большие JPEG нельзя декодировать все сразу: пик памяти
-       приходится на компиляцию шейдеров, и часть картинок молча не доезжает.
-       Поэтому грузим очередью по 3 (на десктопе по 5), с decode() и повтором;
-       после отрисовки освобождаем декодированный образ. */
+    if (!ART) return false;
+    if (artStarted) return true;
+    artStarted = true;
+    /* Очередь: 34 больших JPEG нельзя декодировать все сразу в момент
+       компиляции шейдеров — на телефоне часть картинок не доезжает.
+       Грузим по 3 (на десктопе по 5), с decode(), повтором и защитой от
+       пустого размера; после отрисовки образ освобождается. Любая ошибка
+       внутри одной картинки не останавливает очередь. */
     const coarse = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
       (navigator.maxTouchPoints || 0) > 0;
     const PAR = coarse ? 3 : 5;
     const RETRY = 2;
-    const CAP = coarse ? 512 : 768;   // длинная сторона холста, px
+    const CAP = coarse ? 512 : 768;
     const jobs = [];
     Object.keys(TEX.famous).forEach(function (key) {
       if (ART[key]) jobs.push({ tex: TEX.famous[key], src: ART[key], tries: 0 });
@@ -1727,58 +1731,66 @@
     function pump() {
       while (active < PAR && next < jobs.length) run(jobs[next++]);
     }
+    function finish(job, ok) {
+      active--;
+      if (!ok) {
+        if (++job.tries <= RETRY) { setTimeout(function () { run(job); }, 200 * job.tries); return; }
+        stat.failed++;
+      }
+      pump();
+    }
     function run(job) {
       active++;
       const img = new Image();
       img.decoding = 'async';
       let done = false;
-      const release = function () {
-        try { img.src = ''; } catch (e) { /* ignore */ }
-      };
+      const release = function () { try { img.src = ''; } catch (e) { /* ignore */ } };
       const fail = function () {
         if (done) return;
-        done = true;
-        release();
-        if (++job.tries <= RETRY) {
-          setTimeout(function () { run(job); }, 200 * job.tries);
-          return;
-        }
-        stat.failed++;
-        active--; pump();
+        done = true; release(); finish(job, false);
       };
       const ok = function () {
         if (done) return;
         done = true;
-        const iw = img.naturalWidth || img.width;
-        const ih = img.naturalHeight || img.height;
-        if (!iw || !ih) { fail(); return; }
-        const k = Math.min(1, CAP / Math.max(iw, ih));
-        const cw = Math.max(1, Math.round(iw * k));
-        const ch = Math.max(1, Math.round(ih * k));
-        const c = job.tex.image;
-        c.width = cw; c.height = ch;
-        const g = c.getContext('2d');
-        g.imageSmoothingEnabled = true;
-        g.imageSmoothingQuality = 'high';
-        g.drawImage(img, 0, 0, cw, ch);
-        job.tex.needsUpdate = true;
-        stat.loaded++;
+        let drew = false;
+        try {
+          const iw = img.naturalWidth || img.width;
+          const ih = img.naturalHeight || img.height;
+          if (iw && ih) {
+            const k = Math.min(1, CAP / Math.max(iw, ih));
+            const cw = Math.max(1, Math.round(iw * k));
+            const ch = Math.max(1, Math.round(ih * k));
+            const c = job.tex.image;
+            c.width = cw; c.height = ch;
+            const g = c.getContext('2d');
+            if (g) {
+              g.imageSmoothingEnabled = true;
+              g.imageSmoothingQuality = 'high';
+              g.drawImage(img, 0, 0, cw, ch);
+              job.tex.needsUpdate = true;
+              drew = true;
+            }
+          }
+        } catch (e) { drew = false; }
         release();
-        active--; pump();
+        if (drew) stat.loaded++;
+        finish(job, drew);
       };
       img.onload = function () {
         if (done) return;
-        if (img.decode) {
-          img.decode().then(ok, ok);   // Safari иногда не декодирует до drawImage
-        } else {
-          ok();
-        }
+        if (img.decode) img.decode().then(ok, ok);
+        else ok();
       };
       img.onerror = fail;
       img.src = job.src;
     }
     pump();
-  })();
+    return true;
+  }
+  /* art-real.js — отдельный файл на 2 МБ; если на телефоне он не доехал,
+     страница догрузит его повторно и позовёт этот же загрузчик. */
+  window.__loadArt = loadRealArt;
+  loadRealArt();
 
   /* ================== ТАБЛИЧКА ================== */
   TEX.plaqueTex = function (title, sub) {

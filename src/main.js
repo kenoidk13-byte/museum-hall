@@ -801,6 +801,35 @@
     }, 800);
   }
 
+  /* тихий счётчик загрузки репродукций: виден только пока картины едут,
+     и остаётся, если что-то не доехало — тогда причину видно без консоли */
+  (function artBadge() {
+    const b = document.createElement('div');
+    b.style.cssText = 'position:absolute;left:12px;bottom:calc(10px + env(safe-area-inset-bottom,0px));' +
+      'font:10px/1.5 ui-monospace,Menlo,monospace;letter-spacing:.16em;color:#8d7645;' +
+      'pointer-events:none;z-index:8;text-shadow:0 0 6px #000;opacity:.9;';
+    document.getElementById('stage').appendChild(b);
+    let ticks = 0;
+    (function tick() {
+      const a = window.__art;
+      ticks++;
+      if (a && a.total) {
+        if (a.loaded + a.failed < a.total) {
+          b.textContent = 'КАРТИНЫ ' + a.loaded + '/' + a.total;
+        } else if (a.failed > 0) {
+          b.textContent = 'КАРТИНЫ ' + a.loaded + '/' + a.total + ' · СБОЙ ' + a.failed;
+          return;
+        } else {
+          b.textContent = '';
+          return;
+        }
+      } else if (ticks > 40) {
+        return;
+      }
+      setTimeout(tick, 500);
+    })();
+  })();
+
   frame();
   window.__ready = true;
 })();
