@@ -1761,48 +1761,54 @@
     artStarted = true;
     /* Очередь: 34 больших JPEG нельзя декодировать все сразу в момент
        компиляции шейдеров — на телефоне часть картинок не доезжает.
-       Грузим по 3 (на десктопе по 5), с decode(), повтором и защитой от
-       пустого размера; после отрисовки образ освобождается. Любая ошибка
-       внутри одной картинки не останавливает очередь. */
+       Грузим по 2 (на десктопе по 4), без img.decode(): в Safari этот
+       промис иногда не завершается никогда, и очередь встаёт навсегда.
+       Загрузка идёт по onload + опрос img.complete, у каждой картинки
+       свой сторожевой таймер, а сбой одной не останавливает остальные. */
     const coarse = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
       (navigator.maxTouchPoints || 0) > 0;
     /* ?artsafe=1 — аварийный режим для старых телефонов: мелкие холсты
        по одному, без спешки. Если картины чёрные из-за памяти — помогает. */
     const SAFE = (typeof location !== 'undefined' && /[?&]artsafe=1/.test(location.search));
-    const PAR = SAFE ? 1 : (coarse ? 3 : 5);
-    const RETRY = 2;
+    const PAR = SAFE ? 1 : (coarse ? 2 : 4);
+    const RETRY = 3;
     const CAP = SAFE ? 256 : (coarse ? 512 : 768);
     const jobs = [];
     Object.keys(TEX.famous).forEach(function (key) {
       if (ART[key]) jobs.push({ tex: TEX.famous[key], src: ART[key], tries: 0 });
     });
     const stat = (window.__art = { total: jobs.length, loaded: 0, failed: 0 });
-    let next = 0, active = 0;
+    let next = 0, active = 0, lastMove = Date.now();
 
     function pump() {
       while (active < PAR && next < jobs.length) run(jobs[next++]);
     }
-    function finish(job, ok) {
+    function settle(job, ok) {
       active--;
-      if (!ok) {
-        if (++job.tries <= RETRY) { setTimeout(function () { run(job); }, 200 * job.tries); return; }
-        stat.failed++;
-      }
+      lastMove = Date.now();
+      if (ok) stat.loaded++;
+      else if (++job.tries <= RETRY) setTimeout(function () { run(job); }, 220 * job.tries);
+      else stat.failed++;
       pump();
     }
     function run(job) {
       active++;
       const img = new Image();
-      img.decoding = 'async';
-      let done = false;
-      const release = function () { try { img.src = ''; } catch (e) { /* ignore */ } };
-      const fail = function () {
-        if (done) return;
-        done = true; release(); finish(job, false);
-      };
-      const ok = function () {
-        if (done) return;
+      let done = false, poll = 0, watch = 0;
+      function cleanup() {
         done = true;
+        clearInterval(poll);
+        clearTimeout(watch);
+        img.onload = img.onerror = null;
+        try { img.src = ''; } catch (e) { /* ignore */ }
+      }
+      function fail() {
+        if (done) return;
+        cleanup();
+        settle(job, false);
+      }
+      function draw() {
+        if (done) return;
         let drew = false;
         try {
           const iw = img.naturalWidth || img.width;
@@ -1829,23 +1835,28 @@
             }
           }
         } catch (e) { drew = false; }
-        release();
-        if (drew) stat.loaded++;
-        finish(job, drew);
-      };
-      img.onload = function () {
-        if (done) return;
-        if (img.decode) img.decode().then(ok, ok);
-        else ok();
-      };
+        cleanup();
+        settle(job, drew);
+      }
+      img.onload = draw;
       img.onerror = fail;
+      /* страховка от Safari: onload иногда не приходит, а картинка уже
+         готова — тогда её можно забрать по img.complete */
+      poll = setInterval(function () {
+        if (!done && img.complete && (img.naturalWidth || img.width)) draw();
+      }, 300);
+      watch = setTimeout(fail, 15000);
       img.src = job.src;
     }
+    /* общий сторож: если всё встало и счётчик не двигается, не даём
+       очереди умереть молча — пинаем её ещё раз */
+    setInterval(function () {
+      if (next >= jobs.length && active === 0) return;
+      if (Date.now() - lastMove > 9000) { lastMove = Date.now(); pump(); }
+    }, 3000);
     pump();
     return true;
   }
-  /* art-real.js — отдельный файл на 2 МБ; если на телефоне он не доехал,
-     страница догрузит его повторно и позовёт этот же загрузчик. */
   window.__loadArt = loadRealArt;
   loadRealArt();
 

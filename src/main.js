@@ -848,7 +848,7 @@
         '\n' + (navigator.userAgent || '').replace(/^Mozilla\/5\.0 /, '').slice(0, 64) +
         '\n' + (renderer.capabilities.isWebGL2 ? 'WebGL2' : 'WebGL1') + ' max' + renderer.capabilities.maxTextureSize +
         ' · текстур ' + renderer.info.memory.textures + ' · ' + potCount() +
-        '\nкадр ' + W + 'x' + H + ' · drs ' + drs.toFixed(2) + ' · ' + sceneCalls + ' вызовов';
+        '\nкадр ' + W + 'x' + H + ' · drs ' + drs.toFixed(2) + ' · ' + sceneCalls + ' · сборка 5';
     }, 900);
   }
 
